@@ -898,129 +898,203 @@ const CATALOGUE_URL = `${GITHUB_BASE}/livres/catalogue.json`;
     }
 
     // ============ MÉDIA DE PAGE (HTML / Slideshow / Image) ============
-    function stopAllMedia() {
-      if (slideState.timer) { clearInterval(slideState.timer); slideState.timer = null; }
-      const box = document.getElementById('page-media');
-      if (box) {
-        box.querySelectorAll('iframe').forEach(f => {
-          try { f.srcdoc = ''; } catch(_) {}
-        });
-      }
-      activeSchemaIframe = null;
-    }
+    /* ============ MÉDIA DE PAGE (HTML / Slideshow / Image) ============ */
 
-    function renderPageMedia(page) {
-      stopAllMedia();
-      const box = document.getElementById('page-media');
-      if (!box) return;
+/* Arrête tout média actif (timer + iframe) */
+function stopAllMedia() {
+  if (slideState.timer) { clearInterval(slideState.timer); slideState.timer = null; }
+  const box = document.getElementById('page-media');
+  if (box) {
+    box.querySelectorAll('iframe').forEach(f => {
+      try { f.srcdoc = ''; } catch(_) {}
+    });
+  }
+  activeSchemaIframe = null;
+}
 
-      // 1) Priorité : schéma HTML
-      if (page.htmlSchema && page.htmlSchema.trim()) {
-        box.innerHTML =
-          (page.htmlSchemaTitle
-            ? `<div class="schema-title">${escapeHtml(page.htmlSchemaTitle)}</div>`
-            : '') +
-          `<iframe class="schema-frame" sandbox="allow-scripts" srcdoc="${escapeAttr(page.htmlSchema)}"></iframe>`;
-        activeSchemaIframe = box.querySelector('iframe');
-        return;
-      }
+/* Résout une URL de média : base64 > URL absolue > GITHUB_BASE + chemin relatif */
+function resolveMediaUrl(item) {
+  if (!item) return '';
+  if (item.imageData) return item.imageData;
+  if (item.image) {
+    return /^https?:\/\//.test(item.image) ? item.image : `${GITHUB_BASE}/${item.image}`;
+  }
+  return '';
+}
 
-      // 2) Slideshow (plusieurs images)
-      const imgs = (page.images || []).filter(im => im.imageData || im.image);
-      if (imgs.length > 1) {
-        box.innerHTML = renderSlideshowHTML(imgs);
-        slideState = { idx: 0, n: imgs.length, timer: null };
-        startSlideTimer();
-        return;
-      }
-
-      // 3) Une seule image dans le slideshow → image simple
-      if (imgs.length === 1) {
-        box.innerHTML = `<img class="page-image" src="${escapeAttr(imgs[0].imageData || imgs[0].image)}" alt="">`;
-        return;
-      }
-
-      // 4) Ancien mode : image unique (page.imageData / page.image)
-      if (page.imageData || page.image) {
-        box.innerHTML = `<img class="page-image" src="${escapeAttr(page.imageData || page.image)}" alt="">`;
-        return;
-      }
-
-      // 5) Rien
-      box.innerHTML = '';
-    }
-
-    function renderSlideshowHTML(imgs) {
-      const firstCap = imgs[0].legende
-        ? `<div class="slide-caption" id="slide-caption">${escapeHtml(imgs[0].legende)}</div>`
-        : '';
-      return `
-        <div class="slideshow" id="page-slideshow">
-          <div class="slideshow-track">
-            ${imgs.map((im, i) => `
-              <img class="slide ${i===0?'active':''}"
-                   src="${escapeAttr(im.imageData || im.image)}"
-                   alt="${escapeAttr(im.legende || '')}"
-                   loading="${i===0?'eager':'lazy'}">
-            `).join('')}
-          </div>
-          <button class="slide-nav prev" onclick="slideMove(-1)" aria-label="Slide précédente">‹</button>
-          <button class="slide-nav next" onclick="slideMove(1)" aria-label="Slide suivante">›</button>
-          <div class="slide-dots">
-            ${imgs.map((_, i) => `<span class="slide-dot ${i===0?'active':''}" onclick="slideGo(${i})"></span>`).join('')}
-          </div>
-          ${firstCap}
-        </div>`;
-    }
-
-    function slideGo(i) {
-      const box = document.getElementById('page-slideshow');
-      if (!box) return;
-      const slides = box.querySelectorAll('.slide');
-      const dots   = box.querySelectorAll('.slide-dot');
-      if (!slides.length) return;
-      const n = slides.length;
-      i = ((i % n) + n) % n;
-      slides.forEach((s, k) => s.classList.toggle('active', k === i));
-      dots.forEach((d, k) => d.classList.toggle('active', k === i));
-      slideState.idx = i;
-
-      // Mise à jour de la légende
-      const cap = document.getElementById('slide-caption');
-      const imgs = currentBook?.pages?.[currentPageIndex]?.images || [];
-      if (cap && imgs[i]?.legende) cap.textContent = imgs[i].legende;
-
-      // Réinitialise le timer sur clic manuel
-      if (slideState.timer) {
-        clearInterval(slideState.timer);
-        startSlideTimer();
+/* Injecte dans le HTML du schéma un script qui mesure la hauteur réelle
+   et la remonte au parent via postMessage (pour ajuster l'iframe) */
+function injectHeightReporter(html) {
+  const reporter = `
+<script>
+(function() {
+  function measure() {
+    var candidates = document.querySelectorAll('.container, .wrapper, .card, main, article');
+    var target = null;
+    for (var i = 0; i < candidates.length; i++) {
+      if (candidates[i].getBoundingClientRect().height > 100) {
+        target = candidates[i];
+        break;
       }
     }
-
-    function slideMove(d) { slideGo(slideState.idx + d); }
-
-    function startSlideTimer() {
-      if (slideState.timer) clearInterval(slideState.timer);
-      slideState.timer = setInterval(() => {
-        if (isPlaying) return; // ⏸️ Pause pendant la narration audio
-        slideMove(1);
-      }, 4500);
+    if (target) {
+      parent.postMessage({
+        __studioSchemaHeight: Math.ceil(target.getBoundingClientRect().height) + 24
+      }, '*');
+    } else {
+      var body = document.body;
+      var saved = body.style.minHeight;
+      body.style.minHeight = '0';
+      var h = body.scrollHeight;
+      body.style.minHeight = saved;
+      parent.postMessage({ __studioSchemaHeight: Math.ceil(h) + 24 }, '*');
     }
+  }
+  window.addEventListener('load', measure);
+  window.addEventListener('resize', measure);
+  setTimeout(measure, 100);
+  setTimeout(measure, 500);
+  if (typeof ResizeObserver !== 'undefined') {
+    try { new ResizeObserver(measure).observe(document.body); } catch(_) {}
+  }
+})();
+<\/script>`;
+  if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, reporter + '</body>');
+  return html + reporter;
+}
 
-    // Swipe tactile sur le slideshow (RTL → sens inversé)
-    (function initSwipe() {
-      let sx = 0;
-      document.addEventListener('touchstart', e => {
-        if (e.target.closest('#page-slideshow')) sx = e.touches[0].clientX;
-      }, { passive: true });
-      document.addEventListener('touchend', e => {
-        if (!e.target.closest('#page-slideshow')) return;
-        const dx = e.changedTouches[0].clientX - sx;
-        if (Math.abs(dx) > 40) slideMove(dx > 0 ? -1 : 1);
-      }, { passive: true });
-    })();
+/* Point d'entrée : décide quel média afficher (priorité HTML > slideshow > image) */
+function renderPageMedia(page) {
+  stopAllMedia();
+  const box = document.getElementById('page-media');
+  if (!box) return;
 
-    // ============ AFFICHAGE DE LA PAGE ============
+  // 1) Schéma HTML
+  if (page.htmlSchema && page.htmlSchema.trim()) {
+    const injected = injectHeightReporter(page.htmlSchema);
+    box.innerHTML =
+      (page.htmlSchemaTitle
+        ? `<div class="schema-title">${escapeHtml(page.htmlSchemaTitle)}</div>`
+        : '') +
+      `<iframe class="schema-frame" sandbox="allow-scripts" srcdoc="${escapeAttr(injected)}"></iframe>`;
+    activeSchemaIframe = box.querySelector('iframe');
+    return;
+  }
+
+  // 2) Slideshow (plusieurs images)
+  const imgs = (page.images || []).filter(im => im.imageData || im.image);
+  if (imgs.length > 1) {
+    box.innerHTML = renderSlideshowHTML(imgs);
+    slideState = { idx: 0, n: imgs.length, timer: null };
+    startSlideTimer();
+    return;
+  }
+
+  // 3) Une seule image dans slideshow → image simple
+  if (imgs.length === 1) {
+    box.innerHTML = `<img class="page-image" src="${escapeAttr(resolveMediaUrl(imgs[0]))}" alt="">`;
+    return;
+  }
+
+  // 4) Ancien mode : image unique (page.imageData / page.image)
+  if (page.imageData || page.image) {
+    box.innerHTML = `<img class="page-image" src="${escapeAttr(resolveMediaUrl(page))}" alt="">`;
+    return;
+  }
+
+  // 5) Rien
+  box.innerHTML = '';
+}
+
+/* Construit le HTML du slideshow */
+function renderSlideshowHTML(imgs) {
+  const firstCap = imgs[0].legende
+    ? `<div class="slide-caption" id="slide-caption">${escapeHtml(imgs[0].legende)}</div>`
+    : '';
+  return `
+    <div class="slideshow" id="page-slideshow">
+      <div class="slideshow-track">
+        ${imgs.map((im, i) => `
+          <img class="slide ${i===0?'active':''}"
+               src="${escapeAttr(resolveMediaUrl(im))}"
+               alt="${escapeAttr(im.legende || '')}"
+               loading="${i===0?'eager':'lazy'}">
+        `).join('')}
+      </div>
+      <button class="slide-nav prev" onclick="slideMove(-1)" aria-label="Slide précédente">‹</button>
+      <button class="slide-nav next" onclick="slideMove(1)" aria-label="Slide suivante">›</button>
+      <div class="slide-dots">
+        ${imgs.map((_, i) => `<span class="slide-dot ${i===0?'active':''}" onclick="slideGo(${i})"></span>`).join('')}
+      </div>
+      ${firstCap}
+    </div>`;
+}
+
+/* Va à une slide précise */
+function slideGo(i) {
+  const box = document.getElementById('page-slideshow');
+  if (!box) return;
+  const slides = box.querySelectorAll('.slide');
+  const dots   = box.querySelectorAll('.slide-dot');
+  if (!slides.length) return;
+  const n = slides.length;
+  i = ((i % n) + n) % n;
+  slides.forEach((s, k) => s.classList.toggle('active', k === i));
+  dots.forEach((d, k) => d.classList.toggle('active', k === i));
+  slideState.idx = i;
+
+  // Met à jour la légende
+  const cap = document.getElementById('slide-caption');
+  const imgs = currentBook?.pages?.[currentPageIndex]?.images || [];
+  if (cap && imgs[i]?.legende) cap.textContent = imgs[i].legende;
+
+  // Réinitialise le timer sur clic manuel
+  if (slideState.timer) {
+    clearInterval(slideState.timer);
+    startSlideTimer();
+  }
+}
+
+/* Slide relative */
+function slideMove(d) { slideGo(slideState.idx + d); }
+
+/* Timer auto (4,5 s) — pause automatique pendant la narration */
+function startSlideTimer() {
+  if (slideState.timer) clearInterval(slideState.timer);
+  slideState.timer = setInterval(() => {
+    if (isPlaying) return;
+    slideMove(1);
+  }, 4500);
+}
+
+/* Swipe tactile (RTL → sens inversé) */
+(function initSwipe() {
+  let sx = 0;
+  document.addEventListener('touchstart', e => {
+    if (e.target.closest('#page-slideshow')) sx = e.touches[0].clientX;
+  }, { passive: true });
+  document.addEventListener('touchend', e => {
+    if (!e.target.closest('#page-slideshow')) return;
+    const dx = e.changedTouches[0].clientX - sx;
+    if (Math.abs(dx) > 40) slideMove(dx > 0 ? -1 : 1);
+  }, { passive: true });
+})();
+
+/* Écoute les messages de hauteur envoyés par les iframes de schéma */
+let _schemaResizeTimer = null;
+window.addEventListener('message', (e) => {
+  if (e.data && typeof e.data === 'object' && e.data.__studioSchemaHeight) {
+    const frame = document.querySelector('.schema-frame');
+    if (frame) {
+      clearTimeout(_schemaResizeTimer);
+      _schemaResizeTimer = setTimeout(() => {
+        const h = Math.min(Math.max(e.data.__studioSchemaHeight, 200), 900);
+        frame.style.height = h + 'px';
+      }, 60);
+    }
+  }
+});
+	  // ============ AFFICHAGE DE LA PAGE ============
     function renderPage() {
       const page = currentBook.pages[currentPageIndex];
       if (!page) return;
