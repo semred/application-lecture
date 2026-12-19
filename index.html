@@ -131,8 +131,7 @@
     text-align: justify;
     margin-bottom: 20px;
   }
-  .word { padding: 2px 4px; border-radius: 4px; cursor: pointer; transition: background 0.2s; display: inline-block; margin: 2px; }
-  .word:hover { background: #e0f2f1; }
+  .word { padding: 1px 2px; border-radius: 4px; cursor: pointer; transition: background 0.2s; display: inline-block; margin: 0; }.word:hover { background: #e0f2f1; }
   .word.active { background: #ffd54f; font-weight: bold; }
 
   .audio-controls { display: flex; justify-content: center; gap: 20px; margin: 20px 0; }
@@ -898,7 +897,7 @@ const CATALOGUE_URL = `${GITHUB_BASE}/livres/catalogue.json`;
     }
 
     // ============ MÉDIA DE PAGE (HTML / Slideshow / Image) ============
-    /* ============ MÉDIA DE PAGE (HTML / Slideshow / Image) ============ */
+
 
 /* Arrête tout média actif (timer + iframe) */
 function stopAllMedia() {
@@ -1508,13 +1507,62 @@ window.addEventListener('message', (e) => {
       } else { utter(); }
     }
 
-    function playFromWord(index) {
-      const page = currentBook.pages[currentPageIndex];
-      if (!page || !page.mots || !page.mots[index]) return;
-      const mot = page.mots[index];
-      const span = document.querySelector(`.word[data-index="${index}"]`);
-      playWordTTS(mot.texte, span);
+   function playFromWord(index) {
+  const page = currentBook.pages[currentPageIndex];
+  if (!page || !page.mots || !page.mots[index]) return;
+  const mot = page.mots[index];
+  const span = document.querySelector(`.word[data-index="${index}"]`);
+
+  // ✅ Mode MP3 : utiliser l'audio enregistré (pas le TTS navigateur)
+  const isMp3Mode = (page.audioMode === 'mp3' && (page.audioData || page.audioPage));
+  if (isMp3Mode && audio.src) {
+    // Annule un éventuel TTS en cours
+    ttsSessionId++;
+    window.speechSynthesis.cancel();
+    clearHighlightTimer();
+
+    // Stoppe la lecture en cours (le cas échéant)
+    audio.pause();
+
+    // Surligne le mot cliqué
+    clearAllHighlight();
+    if (span) {
+      span.classList.add('active');
+      span.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
     }
+
+    // Cale la lecture sur le mot : de mot.debut à mot.fin
+    playStopTime = mot.fin + 0.05;
+    isPlaying = true;
+    updatePlayButton();
+
+    const doPlay = () => {
+      try {
+        audio.currentTime = mot.debut;
+      } catch (e) {
+        console.warn('seek failed:', e);
+      }
+      audio.play().catch(err => {
+        console.error('Erreur lecture audio:', err);
+        isPlaying = false;
+        updatePlayButton();
+        // Fallback : TTS si l'audio échoue
+        playWordTTS(mot.texte, span);
+      });
+    };
+
+    // Attendre les métadonnées si pas encore chargées
+    if (audio.readyState >= 1) {
+      doPlay();
+    } else {
+      audio.addEventListener('loadedmetadata', doPlay, { once: true });
+    }
+    return;
+  }
+
+  // Fallback : TTS navigateur (pas de MP3 disponible pour cette page)
+  playWordTTS(mot.texte, span);
+}
 
     function stopAudio() {
       audio.pause();
