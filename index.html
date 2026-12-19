@@ -70,6 +70,55 @@
   }
   .page-title { font-size: 1.4em; color: var(--primary); margin-bottom: 15px; text-align: center; }
 
+  /* ✅ Slideshow (plusieurs images) */
+  .slideshow {
+    position: relative; width: 100%; height: 60vh; max-height: 520px;
+    background: #0d5c4a; border-radius: 12px; overflow: hidden;
+    margin: 0 auto 15px;
+  }
+  .slideshow-track { position: absolute; inset: 0; }
+  .slideshow-track .slide {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: contain; opacity: 0; transition: opacity .45s ease;
+    background: #0d5c4a;
+  }
+  .slideshow-track .slide.active { opacity: 1; }
+  .slide-nav {
+    position: absolute; top: 50%; transform: translateY(-50%);
+    width: 42px; height: 42px; border-radius: 50%; border: none;
+    background: rgba(0,0,0,.45); color: #fff; font-size: 1.4em;
+    cursor: pointer; z-index: 2; display: flex; align-items: center; justify-content: center;
+  }
+  .slide-nav:hover { background: rgba(0,0,0,.7); }
+  .slide-nav.prev { right: 10px; }
+  .slide-nav.next { left: 10px; }
+  .slide-dots {
+    position: absolute; bottom: 12px; left: 0; right: 0;
+    display: flex; justify-content: center; gap: 8px; z-index: 2;
+  }
+  .slide-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: rgba(255,255,255,.5); cursor: pointer; transition: all .2s;
+  }
+  .slide-dot.active { background: #fff; transform: scale(1.3); }
+  .slide-caption {
+    position: absolute; bottom: 36px; left: 0; right: 0;
+    text-align: center; color: #fff; font-size: .95em; font-weight: bold;
+    text-shadow: 0 2px 6px rgba(0,0,0,.8); padding: 0 20px; z-index: 2;
+    pointer-events: none;
+  }
+
+  /* ✅ Schéma HTML (iframe sandbox) */
+  .schema-frame {
+    width: 100%; height: 60vh; max-height: 520px;
+    border: none; border-radius: 12px; background: #fff;
+    box-shadow: 0 2px 8px rgba(0,0,0,.08);
+  }
+  .schema-title {
+    color: var(--primary); font-size: 1.05em; font-weight: bold;
+    margin-bottom: 8px; text-align: center;
+  }
+
   .text-container {
     font-size: var(--reader-font-size);
     line-height: 1.8;
@@ -331,7 +380,8 @@
       <span id="reader-page-info" style="font-weight:bold; color:var(--primary);"></span>
     </div>
     <div class="card">
-      <img id="page-img" class="page-image" src="" alt="Page" style="display:none;">
+      <!-- ✅ Nouveau : conteneur média (HTML schema > slideshow > image unique) -->
+      <div id="page-media" style="margin-bottom:15px;"></div>
       <h2 id="page-title" class="page-title"></h2>
       <div id="page-text" class="text-container"></div>
       <div class="audio-controls">
@@ -387,6 +437,10 @@
     // Audio de présentation (MP3 si dispo, sinon fallback TTS)
     let presentationAudioMap = {};
     let currentPresentationAudio = null;
+
+    // Slideshow + schéma HTML
+    let slideState = { idx: 0, n: 0, timer: null };
+    let activeSchemaIframe = null;
 
     // ============ PARAMÈTRES UTILISATEUR ============
     const SETTINGS_KEY = 'lecteur_settings_v1';
@@ -525,6 +579,7 @@
       } catch { return null; }
     }
 
+    // ✅ Téléchargement hors-ligne : gère HTML schema, slideshow et image unique
     async function downloadBookForOffline(bookId, btnEl) {
       const meta = catalogue.find(b => bookIdOf(b) === bookId);
       if (!meta) { alert('Livre introuvable dans le catalogue'); return; }
@@ -544,21 +599,47 @@
           if (b) bookJson.couvertureData = b;
         }
 
-        // 3) Pages : images + audio
+        // 3) Pages : média + audio
         const pages = bookJson.pages || [];
+
+        // Calcul du total
+        let total = 2; // resume + presentation
+        for (const p of pages) {
+          if (p.htmlSchema && p.htmlSchema.trim()) {
+            // inline, rien à télécharger
+          } else if (p.images && p.images.length) {
+            total += p.images.filter(im => im.image).length;
+          } else if (p.image) {
+            total += 1;
+          }
+          if (p.audioPage) total += 1;
+        }
+
         let done = 0;
-        // +2 : étape "resume" + étape "presentation"
-        const total = pages.length * 2 + 2;
         const tick = () => {
           done++;
           if (btnEl) btnEl.textContent = `⏳ ${Math.round(done / total * 100)}%`;
         };
 
         for (const p of pages) {
-          if (p.image) p.imageData = await urlToDataURL(`${GITHUB_BASE}/${p.image}`);
-          tick();
-          if (p.audioPage) p.audioData = await urlToDataURL(`${GITHUB_BASE}/${p.audioPage}`);
-          tick();
+          // Priorité : HTML > slideshow > image unique
+          if (p.htmlSchema && p.htmlSchema.trim()) {
+            // rien à télécharger (inline dans le JSON)
+          } else if (p.images && p.images.length) {
+            for (const im of p.images) {
+              if (im.image) {
+                im.imageData = await urlToDataURL(`${GITHUB_BASE}/${im.image}`);
+                tick();
+              }
+            }
+          } else if (p.image) {
+            p.imageData = await urlToDataURL(`${GITHUB_BASE}/${p.image}`);
+            tick();
+          }
+          if (p.audioPage) {
+            p.audioData = await urlToDataURL(`${GITHUB_BASE}/${p.audioPage}`);
+            tick();
+          }
         }
 
         // 4) Audio résumé
@@ -624,7 +705,6 @@
         await renderLibrary();
       } catch (error) {
         console.error('Erreur chargement catalogue:', error);
-        // Tentative de fallback : livres déjà téléchargés ?
         const locals = await listLocalBooks();
         if (locals.length > 0) {
           catalogue = locals.map(b => ({
@@ -667,10 +747,8 @@
         return;
       }
 
-      // Reset du map (les URLs/index changent à chaque rendu)
       presentationAudioMap = {};
 
-      // Statuts hors-ligne + couvertures locales
       const infos = await Promise.all(catalogue.map(async book => {
         const id = bookIdOf(book);
         const local = await getBookLocal(id);
@@ -679,7 +757,6 @@
 
       let html = '<div class="book-grid">';
       infos.forEach(({ id, local, book }, idx) => {
-        // Couverture : locale d'abord, sinon réseau
         let cover;
         if (local?.couvertureData) {
           cover = local.couvertureData;
@@ -689,7 +766,6 @@
           cover = 'https://via.placeholder.com/150/0d5c4a/ffffff?text=كتاب';
         }
 
-        // Audio de présentation : local (base64) d'abord, sinon URL du catalogue
         const presSrc = local?.presentationAudioData
           ? local.presentationAudioData
           : (book.presentationAudio ? `${GITHUB_BASE}/${book.presentationAudio}` : null);
@@ -733,14 +809,12 @@
 
     // ============ LECTURE DE L'AUDIO DE PRÉSENTATION ============
     function playPresentation(idx, btn) {
-      // Toggle : re-clic sur le même bouton = arrêt
       if (btn._playing) {
         if (currentPresentationAudio) { currentPresentationAudio.pause(); currentPresentationAudio = null; }
         btn._playing = false;
         btn.textContent = '🔊';
         return;
       }
-      // Arrête un éventuel autre bouton actif
       document.querySelectorAll('.btn-listen').forEach(b => {
         if (b._playing) { b._playing = false; b.textContent = '🔊'; }
       });
@@ -766,7 +840,6 @@
         btn._playing = false;
         btn.textContent = '🔊';
         if (currentPresentationAudio === a) currentPresentationAudio = null;
-        // Fallback TTS si le MP3 est inaccessible
         const meta = catalogue[idx];
         if (meta) speakText((meta.titre || '') + '. ' + (meta.description || ''));
       });
@@ -778,7 +851,6 @@
       if (!bookId) { alert('Livre invalide'); return; }
 
       try {
-        // 1) Cache local d'abord
         const local = await getBookLocal(bookId);
         if (local) {
           console.log('📂 Chargement depuis IndexedDB :', bookId);
@@ -789,7 +861,6 @@
           return;
         }
 
-        // 2) Fallback réseau
         if (!jsonPath) throw new Error('Ce livre n\'est pas disponible hors-ligne');
         console.log('🌐 Chargement depuis GitHub :', jsonPath);
         const response = await fetch(`${GITHUB_BASE}/${jsonPath}`);
@@ -807,6 +878,129 @@
       }
     }
 
+    // ============ MÉDIA DE PAGE (HTML / Slideshow / Image) ============
+    function stopAllMedia() {
+      if (slideState.timer) { clearInterval(slideState.timer); slideState.timer = null; }
+      const box = document.getElementById('page-media');
+      if (box) {
+        box.querySelectorAll('iframe').forEach(f => {
+          try { f.srcdoc = ''; } catch(_) {}
+        });
+      }
+      activeSchemaIframe = null;
+    }
+
+    function renderPageMedia(page) {
+      stopAllMedia();
+      const box = document.getElementById('page-media');
+      if (!box) return;
+
+      // 1) Priorité : schéma HTML
+      if (page.htmlSchema && page.htmlSchema.trim()) {
+        box.innerHTML =
+          (page.htmlSchemaTitle
+            ? `<div class="schema-title">${escapeHtml(page.htmlSchemaTitle)}</div>`
+            : '') +
+          `<iframe class="schema-frame" sandbox="allow-scripts" srcdoc="${escapeAttr(page.htmlSchema)}"></iframe>`;
+        activeSchemaIframe = box.querySelector('iframe');
+        return;
+      }
+
+      // 2) Slideshow (plusieurs images)
+      const imgs = (page.images || []).filter(im => im.imageData || im.image);
+      if (imgs.length > 1) {
+        box.innerHTML = renderSlideshowHTML(imgs);
+        slideState = { idx: 0, n: imgs.length, timer: null };
+        startSlideTimer();
+        return;
+      }
+
+      // 3) Une seule image dans le slideshow → image simple
+      if (imgs.length === 1) {
+        box.innerHTML = `<img class="page-image" src="${escapeAttr(imgs[0].imageData || imgs[0].image)}" alt="">`;
+        return;
+      }
+
+      // 4) Ancien mode : image unique (page.imageData / page.image)
+      if (page.imageData || page.image) {
+        box.innerHTML = `<img class="page-image" src="${escapeAttr(page.imageData || page.image)}" alt="">`;
+        return;
+      }
+
+      // 5) Rien
+      box.innerHTML = '';
+    }
+
+    function renderSlideshowHTML(imgs) {
+      const firstCap = imgs[0].legende
+        ? `<div class="slide-caption" id="slide-caption">${escapeHtml(imgs[0].legende)}</div>`
+        : '';
+      return `
+        <div class="slideshow" id="page-slideshow">
+          <div class="slideshow-track">
+            ${imgs.map((im, i) => `
+              <img class="slide ${i===0?'active':''}"
+                   src="${escapeAttr(im.imageData || im.image)}"
+                   alt="${escapeAttr(im.legende || '')}"
+                   loading="${i===0?'eager':'lazy'}">
+            `).join('')}
+          </div>
+          <button class="slide-nav prev" onclick="slideMove(-1)" aria-label="Slide précédente">‹</button>
+          <button class="slide-nav next" onclick="slideMove(1)" aria-label="Slide suivante">›</button>
+          <div class="slide-dots">
+            ${imgs.map((_, i) => `<span class="slide-dot ${i===0?'active':''}" onclick="slideGo(${i})"></span>`).join('')}
+          </div>
+          ${firstCap}
+        </div>`;
+    }
+
+    function slideGo(i) {
+      const box = document.getElementById('page-slideshow');
+      if (!box) return;
+      const slides = box.querySelectorAll('.slide');
+      const dots   = box.querySelectorAll('.slide-dot');
+      if (!slides.length) return;
+      const n = slides.length;
+      i = ((i % n) + n) % n;
+      slides.forEach((s, k) => s.classList.toggle('active', k === i));
+      dots.forEach((d, k) => d.classList.toggle('active', k === i));
+      slideState.idx = i;
+
+      // Mise à jour de la légende
+      const cap = document.getElementById('slide-caption');
+      const imgs = currentBook?.pages?.[currentPageIndex]?.images || [];
+      if (cap && imgs[i]?.legende) cap.textContent = imgs[i].legende;
+
+      // Réinitialise le timer sur clic manuel
+      if (slideState.timer) {
+        clearInterval(slideState.timer);
+        startSlideTimer();
+      }
+    }
+
+    function slideMove(d) { slideGo(slideState.idx + d); }
+
+    function startSlideTimer() {
+      if (slideState.timer) clearInterval(slideState.timer);
+      slideState.timer = setInterval(() => {
+        if (isPlaying) return; // ⏸️ Pause pendant la narration audio
+        slideMove(1);
+      }, 4500);
+    }
+
+    // Swipe tactile sur le slideshow (RTL → sens inversé)
+    (function initSwipe() {
+      let sx = 0;
+      document.addEventListener('touchstart', e => {
+        if (e.target.closest('#page-slideshow')) sx = e.touches[0].clientX;
+      }, { passive: true });
+      document.addEventListener('touchend', e => {
+        if (!e.target.closest('#page-slideshow')) return;
+        const dx = e.changedTouches[0].clientX - sx;
+        if (Math.abs(dx) > 40) slideMove(dx > 0 ? -1 : 1);
+      }, { passive: true });
+    })();
+
     // ============ AFFICHAGE DE LA PAGE ============
     function renderPage() {
       const page = currentBook.pages[currentPageIndex];
@@ -816,18 +1010,8 @@
         `صفحة ${currentPageIndex + 1} / ${currentBook.pages.length}`;
       document.getElementById('page-title').textContent = page.titreSection || '';
 
-      // Image : base64 local d'abord, sinon URL réseau
-      const imgEl = document.getElementById('page-img');
-      const imgSrc = page.imageData
-        ? page.imageData
-        : (page.image ? `${GITHUB_BASE}/${page.image}` : '');
-      if (imgSrc) {
-        imgEl.src = imgSrc;
-        imgEl.style.display = 'block';
-        imgEl.onerror = () => { imgEl.style.display = 'none'; };
-      } else {
-        imgEl.style.display = 'none';
-      }
+      // ✅ Média : HTML schema > slideshow > image unique
+      renderPageMedia(page);
 
       document.querySelectorAll('#tab-exercises [data-cleanup]').forEach(el => {
         if (el._cleanup) el._cleanup();
@@ -845,78 +1029,67 @@
                         page.mots && page.mots.length > 0);
 
       if (isMp3Mode) {
-  // Affiche le texte complet (avec ponctuation) et associe chaque mot
-  // à son entrée dans page.mots pour garder le surlignage synchronisé.
-  const texte = page.texteAffiche || '';
-  const parts = texte.split(/(\s+)/);
+        const texte = page.texteAffiche || '';
+        const parts = texte.split(/(\s+)/);
 
-  // Normalisation : retire la ponctuation arabe et latine
-  const stripPunct = s => String(s || '')
-    .replace(/[.,;:!?؟،؛«»"'’‘“”()\[\]{}…\-–—]/g, '')
-    .trim();
+        const stripPunct = s => String(s || '')
+          .replace(/[.,;:!?؟،؛«»"'’‘“”()\[\]{}…\-–—]/g, '')
+          .trim();
 
-  const mots = page.mots || [];
+        const mots = page.mots || [];
 
-  // 1) Aligner les mots affichés avec les indices de page.mots
-  const wordParts = [];        // { partIndex, text, core }
-  parts.forEach((p, i) => {
-    if (p === '' || /^\s+$/.test(p)) return;
-    const core = stripPunct(p);
-    if (core) wordParts.push({ partIndex: i, text: p, core });
-  });
+        const wordParts = [];
+        parts.forEach((p, i) => {
+          if (p === '' || /^\s+$/.test(p)) return;
+          const core = stripPunct(p);
+          if (core) wordParts.push({ partIndex: i, text: p, core });
+        });
 
-  const mapping = new Map();   // partIndex -> mots index
-  let motsPtr = 0;
+        const mapping = new Map();
+        let motsPtr = 0;
 
-  wordParts.forEach(wt => {
-    // sauter les entrées "mots" qui sont de la pure ponctuation
-    while (motsPtr < mots.length && stripPunct(mots[motsPtr].texte) === '') motsPtr++;
-    if (motsPtr >= mots.length) return;
+        wordParts.forEach(wt => {
+          while (motsPtr < mots.length && stripPunct(mots[motsPtr].texte) === '') motsPtr++;
+          if (motsPtr >= mots.length) return;
 
-    const coreMots = stripPunct(mots[motsPtr].texte);
-    if (coreMots === wt.core) {
-      mapping.set(wt.partIndex, motsPtr);
-      motsPtr++;
-      return;
-    }
-    // tolérance : préfixe commun (ex. "كتاب" vs "كتابٌ")
-    if (coreMots && (wt.core.startsWith(coreMots) || coreMots.startsWith(wt.core))) {
-      mapping.set(wt.partIndex, motsPtr);
-      motsPtr++;
-      return;
-    }
-    // fenêtre glissante en cas de décalage ponctuel
-    for (let k = motsPtr + 1; k < Math.min(motsPtr + 5, mots.length); k++) {
-      const c = stripPunct(mots[k].texte);
-      if (c === wt.core) { mapping.set(wt.partIndex, k); motsPtr = k + 1; return; }
-    }
-    // pas de correspondance trouvée : le mot reste affiché mais non cliquable
-  });
+          const coreMots = stripPunct(mots[motsPtr].texte);
+          if (coreMots === wt.core) {
+            mapping.set(wt.partIndex, motsPtr);
+            motsPtr++;
+            return;
+          }
+          if (coreMots && (wt.core.startsWith(coreMots) || coreMots.startsWith(wt.core))) {
+            mapping.set(wt.partIndex, motsPtr);
+            motsPtr++;
+            return;
+          }
+          for (let k = motsPtr + 1; k < Math.min(motsPtr + 5, mots.length); k++) {
+            const c = stripPunct(mots[k].texte);
+            if (c === wt.core) { mapping.set(wt.partIndex, k); motsPtr = k + 1; return; }
+          }
+        });
 
-  // 2) Rendu : on garde la ponctuation, on n'attache data-index qu'aux mots alignés
-  parts.forEach((part, i) => {
-    if (part === '') return;
-    if (/^\s+$/.test(part)) {
-      textContainer.appendChild(document.createTextNode(part));
-      return;
-    }
-    const span = document.createElement('span');
-    span.className = 'word';
-    span.textContent = part;
+        parts.forEach((part, i) => {
+          if (part === '') return;
+          if (/^\s+$/.test(part)) {
+            textContainer.appendChild(document.createTextNode(part));
+            return;
+          }
+          const span = document.createElement('span');
+          span.className = 'word';
+          span.textContent = part;
 
-    if (mapping.has(i)) {
-      const motsIdx = mapping.get(i);
-      span.dataset.index = motsIdx;
-      span.onclick = (e) => { e.stopPropagation(); playFromWord(motsIdx); };
-    } else {
-      // ponctuation isolée ou mot non aligné : non cliquable, non surlignable
-      span.style.cursor = 'default';
-    }
-    textContainer.appendChild(span);
-  });
-}
-	  
-	  else {
+          if (mapping.has(i)) {
+            const motsIdx = mapping.get(i);
+            span.dataset.index = motsIdx;
+            span.onclick = (e) => { e.stopPropagation(); playFromWord(motsIdx); };
+          } else {
+            span.style.cursor = 'default';
+          }
+          textContainer.appendChild(span);
+        });
+      }
+      else {
         const texte = page.texteAffiche || '';
         const parts = texte.split(/(\s+)/);
         parts.forEach(part => {
@@ -966,7 +1139,7 @@
         ? `<p style="line-height:1.6;">${page.notes}</p>`
         : '<p style="text-align:center; color:#999;">لا توجد ملاحظات.</p>';
 
-      // Audio de page : base64 local d'abord, sinon URL réseau
+      // Audio de page
       const hasPageAudio = (page.audioMode === 'mp3' && (page.audioData || page.audioPage));
       if (hasPageAudio) {
         audio.src = page.audioData ? page.audioData : `${GITHUB_BASE}/${page.audioPage}`;
@@ -1043,6 +1216,16 @@
           playTTSFullText(0);
         }
       }
+
+      // ✅ Pause / reprise du schéma HTML pendant l'audio
+      if (activeSchemaIframe?.contentWindow) {
+        try {
+          activeSchemaIframe.contentWindow.postMessage(
+            { type: isPlaying ? 'pause' : 'play' }, '*'
+          );
+        } catch(_) {}
+      }
+
       updatePlayButton();
     }
 
@@ -1193,7 +1376,6 @@
       speakText(currentBook.resume.texte || '');
     }
 
-    // ✅ Prononciation correcte : "أَحْسَنْتَ" (fatha sur le hamza, pas damma)
     function speakBravo() { speakText('أَحْسَنْتَ!'); }
     function speakTryAgain() { speakText('حاول مرة أخرى'); }
 
@@ -1300,7 +1482,10 @@
     function showScreen(screenName) {
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
       document.getElementById(`screen-${screenName}`).classList.add('active');
-      if (screenName !== 'reader') stopAudio();
+      if (screenName !== 'reader') {
+        stopAudio();
+        stopAllMedia();
+      }
     }
 
     function switchTab(tabName, ev) {
@@ -1901,7 +2086,6 @@
   </script>
 
   <script>
-    // Enregistrement du Service Worker (chemin relatif)
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('service-worker.js')
