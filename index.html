@@ -1098,6 +1098,18 @@ window.addEventListener('message', (e) => {
     }
   }
 });
+	  /* Ajuste l'aspect-ratio du conteneur slideshow pour matcher l'image */
+function applySlideshowAspect(box) {
+  const first = box.querySelector('.slide');
+  if (!first) return;
+  const set = () => {
+    if (first.naturalWidth && first.naturalHeight) {
+      box.style.aspectRatio = `${first.naturalWidth} / ${first.naturalHeight}`;
+    }
+  };
+  if (first.complete && first.naturalWidth > 0) set();
+  else first.addEventListener('load', set, { once: true });
+}
 	  // ============ AFFICHAGE DE LA PAGE ============
     function renderPage() {
       const page = currentBook.pages[currentPageIndex];
