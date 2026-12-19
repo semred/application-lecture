@@ -109,11 +109,17 @@
   }
 
   /* ✅ Schéma HTML (iframe sandbox) */
+  /* ✅ Schéma HTML (iframe sandbox) — hauteur ajustée dynamiquement via postMessage */
   .schema-frame {
-    width: 100%; height: 60vh; max-height: 520px;
-    border: none; border-radius: 12px; background: #fff;
+    width: 100%;
+    height: 400px;   /* hauteur initiale ; sera remplacée par postMessage */
+    border: none;
+    border-radius: 12px;
+    background: #fff;
     box-shadow: 0 2px 8px rgba(0,0,0,.08);
+    transition: height 0.25s ease;
   }
+
   .schema-title {
     color: var(--primary); font-size: 1.05em; font-weight: bold;
     margin-bottom: 8px; text-align: center;
