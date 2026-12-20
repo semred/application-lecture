@@ -964,13 +964,15 @@ const CATALOGUE_URL = `${GITHUB_BASE}/livres/catalogue.json`;
               ? `<button class="btn-listen" onclick="event.stopPropagation(); playPresentation(${idx}, this)" title="اسمع تعريف الكتاب">🔊</button>`
               : `<button class="btn-listen" onclick="event.stopPropagation(); speakText('${texte}')" title="اسمع تعريف الكتاب">🔊</button>`
             }
-          </div>`;
-		              ${(local?.pdfData || book.pdf) ? `
+
+            ${(local?.pdfData || book.pdf) ? `
               <button class="btn-pdf-book"
                       onclick="event.stopPropagation(); openPDFViewer('${safeId}')"
                       title="عرض وطباعة PDF">📄</button>
             ` : ''}
+          </div>`;
       });
+		
       html += '</div>';
       document.getElementById('library-content').innerHTML = html;
     }
