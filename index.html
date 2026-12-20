@@ -1132,10 +1132,11 @@ function renderPageMedia(page) {
     return;
   }
 
-  // 2) Slideshow (plusieurs images)
+   // 2) Slideshow (plusieurs images)
   const imgs = (page.images || []).filter(im => im.imageData || im.image);
   if (imgs.length > 1) {
     box.innerHTML = renderSlideshowHTML(imgs);
+    applySlideshowAspect(box);   // ✅ AJOUT
     slideState = { idx: 0, n: imgs.length, timer: null };
     startSlideTimer();
     return;
