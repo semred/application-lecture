@@ -332,6 +332,120 @@
     margin-right: 8px; vertical-align: middle;
   }
   .btn-listen:active { transform: scale(0.9); }
+	  /* ===== Bouton PDF sur les cartes de livres ===== */
+  .btn-pdf-book {
+    background: #ef6c00;
+    color: white;
+    border: none;
+    border-radius: 50%;
+    width: 36px;
+    height: 36px;
+    cursor: pointer;
+    font-size: 1em;
+    margin-right: 8px;
+    vertical-align: middle;
+    transition: transform 0.15s;
+  }
+  .btn-pdf-book:active { transform: scale(0.9); }
+
+  /* ===== Bouton "Charger depuis un dossier" ===== */
+  .btn-local-load {
+    background: var(--primary);
+    color: white;
+    border: none;
+    border-radius: 10px;
+    padding: 10px 16px;
+    font-family: inherit;
+    font-weight: bold;
+    font-size: 0.9em;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    transition: transform 0.15s, background 0.2s;
+  }
+  .btn-local-load:hover { background: #0a4a3c; }
+  .btn-local-load:active { transform: scale(0.97); }
+
+  /* ===== Modal de visionneuse PDF ===== */
+  .pdf-modal-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.75);
+    z-index: 4000;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+  }
+  .pdf-modal-overlay.show { display: flex; }
+  .pdf-modal {
+    background: white;
+    width: 100%;
+    height: 100%;
+    max-width: 1200px;
+    max-height: 95vh;
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 25px 70px rgba(0,0,0,0.5);
+  }
+  .pdf-modal-header {
+    background: var(--primary);
+    color: white;
+    padding: 12px 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+  .pdf-modal-header h3 {
+    margin: 0;
+    font-size: 1em;
+    flex: 1;
+    min-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pdf-modal-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .pdf-modal-actions button,
+  .pdf-modal-actions a {
+    background: rgba(255,255,255,0.2);
+    border: 1px solid rgba(255,255,255,0.3);
+    color: white;
+    padding: 8px 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.9em;
+    font-weight: bold;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .pdf-modal-actions button:hover,
+  .pdf-modal-actions a:hover {
+    background: rgba(255,255,255,0.35);
+  }
+  .pdf-modal-actions .close-btn {
+    background: rgba(255,255,255,0.1);
+    font-size: 1.1em;
+    padding: 8px 12px;
+  }
+  #pdfModalFrame {
+    flex: 1;
+    width: 100%;
+    border: none;
+    background: #f8fafc;
+  }
+	
 </style>
 </head>
 <body>
@@ -379,10 +493,16 @@
   </header>
 
   <div id="screen-library" class="screen active">
+    <div style="display:flex;gap:8px;margin-bottom:15px;flex-wrap:wrap;justify-content:center;">
+      <button class="btn-local-load" onclick="loadBookFromFolder()" title="اختر مجلداً يحتوي على livre.json">
+        📁 تحميل كتاب من مجلد
+      </button>
+    </div>
     <div id="library-content">
       <div class="loading">⏳ جاري تحميل الكتب...</div>
     </div>
   </div>
+	
 
   <div id="screen-reader" class="screen">
     <div class="reader-header">
@@ -424,7 +544,21 @@
       <audio id="summary-audio" controls style="width:100%; margin-top:20px;"></audio>
     </div>
   </div>
-
+  <!-- MODAL PDF VIEWER -->
+  <div class="pdf-modal-overlay" id="pdfModal" onclick="if(event.target===this) closePDFViewer()">
+    <div class="pdf-modal">
+      <div class="pdf-modal-header">
+        <h3 id="pdfModalTitle">📄 PDF</h3>
+        <div class="pdf-modal-actions">
+          <button onclick="printCurrentPDF()" title="طباعة">🖨️ طباعة</button>
+          <a id="pdfDownloadLink" download="book.pdf" title="تحميل">⬇️ تحميل</a>
+          <button class="close-btn" onclick="closePDFViewer()" title="إغلاق">✕</button>
+        </div>
+      </div>
+      <iframe id="pdfModalFrame" src="about:blank"></iframe>
+    </div>
+  </div>
+	
   <script>
     // ============ CONFIGURATION ============
 	function escapeAttr(s) {
@@ -677,7 +811,13 @@ const CATALOGUE_URL = `${GITHUB_BASE}/livres/catalogue.json`;
         }
         tick();
 
-        // 6) Persistance
+		  // 6) PDF (nouveau)
+        if (meta.pdf) {
+          bookJson.pdfData = await urlToDataURL(`${GITHUB_BASE}/${meta.pdf}`);
+        }
+        tick();
+        
+		  // 6) Persistance
         await storeBookLocal(bookJson);
         showToast(`✅ « ${bookJson.titre} » متاح دون اتصال`);
         renderLibrary();
@@ -825,6 +965,11 @@ const CATALOGUE_URL = `${GITHUB_BASE}/livres/catalogue.json`;
               : `<button class="btn-listen" onclick="event.stopPropagation(); speakText('${texte}')" title="اسمع تعريف الكتاب">🔊</button>`
             }
           </div>`;
+		              ${(local?.pdfData || book.pdf) ? `
+              <button class="btn-pdf-book"
+                      onclick="event.stopPropagation(); openPDFViewer('${safeId}')"
+                      title="عرض وطباعة PDF">📄</button>
+            ` : ''}
       });
       html += '</div>';
       document.getElementById('library-content').innerHTML = html;
@@ -1660,7 +1805,270 @@ function applySlideshowAspect(box) {
       }
       return a;
     }
+    /* ============ VISIONNEUSE PDF ============ */
+    let currentPdfSource = null;
 
+    async function openPDFViewer(bookId) {
+      const meta = catalogue.find(b => bookIdOf(b) === bookId);
+      const local = await getBookLocal(bookId);
+
+      // Priorité : PDF local (offline) > PDF GitHub
+      let pdfSrc = null;
+      if (local?.pdfData) {
+        pdfSrc = local.pdfData;
+      } else if (meta?.pdf) {
+        pdfSrc = /^https?:\/\//.test(meta.pdf) ? meta.pdf : `${GITHUB_BASE}/${meta.pdf}`;
+      }
+
+      if (!pdfSrc) {
+        showToast('PDF غير متوفر لهذا الكتاب');
+        return;
+      }
+
+      currentPdfSource = pdfSrc;
+      const title = meta?.titre || local?.titre || bookId;
+      document.getElementById('pdfModalTitle').textContent = `📄 ${title}`;
+      document.getElementById('pdfModalFrame').src = pdfSrc;
+
+      const safeName = String(title).replace(/[^\w\u0600-\u06FF\s-]/g, '').trim().replace(/\s+/g, '_') || 'livre';
+      const dlLink = document.getElementById('pdfDownloadLink');
+      dlLink.href = pdfSrc;
+      dlLink.download = `${safeName}.pdf`;
+
+      document.getElementById('pdfModal').classList.add('show');
+    }
+
+    function closePDFViewer() {
+      document.getElementById('pdfModal').classList.remove('show');
+      const frame = document.getElementById('pdfModalFrame');
+      setTimeout(() => { frame.src = 'about:blank'; }, 200);
+      currentPdfSource = null;
+    }
+
+    function printCurrentPDF() {
+      const frame = document.getElementById('pdfModalFrame');
+      try {
+        const win = frame.contentWindow;
+        if (!win) throw new Error('iframe inaccessible');
+        win.focus();
+        win.print();
+      } catch (e) {
+        console.warn('print failed:', e);
+        showToast('💡 استخدم زر "تحميل" ثم اطبع من قارئ PDF');
+      }
+    }
+
+    // Fermer avec Échap
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && document.getElementById('pdfModal').classList.contains('show')) {
+        closePDFViewer();
+      }
+    });
+
+	      /* ============ CHARGEMENT DEPUIS UN DOSSIER LOCAL ============ */
+    async function loadBookFromFolder() {
+      // 1) API moderne : File System Access (Chromium/Edge)
+      if ('showDirectoryPicker' in window) {
+        try {
+          const dirHandle = await window.showDirectoryPicker();
+          await importBooksFromDirectoryHandle(dirHandle);
+          return;
+        } catch (e) {
+          if (e.name === 'AbortError') return;   // utilisateur a annulé
+          console.warn('showDirectoryPicker a échoué, fallback input:', e);
+        }
+      }
+
+      // 2) Fallback : <input webkitdirectory> (Firefox, vieux navigateurs)
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.webkitdirectory = true;
+      input.multiple = true;
+      input.style.display = 'none';
+      input.onchange = async () => {
+        try {
+          await importBooksFromFileList(Array.from(input.files || []));
+        } finally {
+          input.remove();
+        }
+      };
+      document.body.appendChild(input);
+      input.click();
+    }
+
+    async function importBooksFromDirectoryHandle(rootDir) {
+      showToast('⏳ Lecture du dossier...');
+      try {
+        // 1) Chercher livre.json directement dans rootDir
+        let targetBookDir = null;
+        for await (const entry of rootDir.values()) {
+          if (entry.kind === 'file' && entry.name === 'livre.json') {
+            targetBookDir = rootDir;
+            break;
+          }
+        }
+
+        // 2) Sinon, parcourir les sous-dossiers (structure livres/{id}/)
+        const bookDirs = [];
+        if (!targetBookDir) {
+          for await (const entry of rootDir.values()) {
+            if (entry.kind !== 'directory') continue;
+            for await (const sub of entry.values()) {
+              if (sub.kind === 'file' && sub.name === 'livre.json') {
+                bookDirs.push(entry);
+                break;
+              }
+            }
+          }
+        } else {
+          bookDirs.push(targetBookDir);
+        }
+
+        if (bookDirs.length === 0) {
+          alert('Aucun livre.json trouvé. Sélectionnez un dossier contenant livre.json (ou un dossier "livres/" avec un sous-dossier par livre).');
+          return;
+        }
+
+        let imported = 0;
+        for (const dir of bookDirs) {
+          const ok = await importOneBookFromDir(dir);
+          if (ok) imported++;
+        }
+
+        showToast(`✅ ${imported} livre(s) chargé(s)`);
+        renderLibrary();
+      } catch (e) {
+        console.error(e);
+        alert('Erreur : ' + e.message);
+      }
+    }
+
+    async function importOneBookFromDir(dirHandle) {
+      try {
+        // 1) Charger livre.json
+        let jsonFile = null;
+        const fileMap = {};
+        for await (const entry of dirHandle.values()) {
+          if (entry.kind !== 'file') continue;
+          const f = await entry.getFile();
+          if (entry.name === 'livre.json') jsonFile = f;
+          else fileMap[entry.name] = f;
+        }
+        if (!jsonFile) return false;
+
+        const bookJson = JSON.parse(await jsonFile.text());
+        await attachMediaToBook(bookJson, fileMap);
+
+        bookJson.id = bookJson.id || 'local-' + Date.now();
+        await storeBookLocal(bookJson);
+        return true;
+      } catch (e) {
+        console.error('Import dossier échoué:', e);
+        return false;
+      }
+    }
+
+    async function importBooksFromFileList(files) {
+      showToast('⏳ Lecture des fichiers...');
+      try {
+        // Regrouper par dossier parent (webkitRelativePath)
+        const groups = {};
+        for (const f of files) {
+          const rel = f.webkitRelativePath || f.name;
+          const parts = rel.split('/');
+          const dirKey = parts.length > 1 ? parts.slice(0, -1).join('/') : '';
+          if (!groups[dirKey]) groups[dirKey] = {};
+          groups[dirKey][parts[parts.length - 1]] = f;
+        }
+
+        let imported = 0;
+        for (const dirKey of Object.keys(groups)) {
+          const fileMap = groups[dirKey];
+          if (!fileMap['livre.json']) continue;
+          try {
+            const bookJson = JSON.parse(await fileMap['livre.json'].text());
+            // Filtrer pour ne garder que les fichiers de CE dossier
+            const cleanMap = {};
+            for (const [name, f] of Object.entries(fileMap)) {
+              if (name !== 'livre.json') cleanMap[name] = f;
+            }
+            await attachMediaToBook(bookJson, cleanMap);
+            bookJson.id = bookJson.id || 'local-' + Date.now();
+            await storeBookLocal(bookJson);
+            imported++;
+          } catch (e) {
+            console.warn('Livre ignoré:', dirKey, e);
+          }
+        }
+
+        if (imported === 0) {
+          alert('Aucun livre.json trouvé dans les fichiers sélectionnés.');
+        } else {
+          showToast(`✅ ${imported} livre(s) chargé(s)`);
+          renderLibrary();
+        }
+      } catch (e) {
+        console.error(e);
+        alert('Erreur : ' + e.message);
+      }
+    }
+
+    /* Attache les médias (base64) au livre à partir d'une map {filename: File} */
+    async function attachMediaToBook(bookJson, fileMap) {
+      const loadB64 = (file) => new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(fr.result);
+        fr.onerror = reject;
+        fr.readAsDataURL(file);
+      });
+
+      // Couverture
+      if (fileMap['couverture.jpg']) {
+        bookJson.couvertureData = await loadB64(fileMap['couverture.jpg']);
+      }
+
+      // Audio de présentation
+      if (fileMap['presentation.mp3']) {
+        bookJson.presentationAudioData = await loadB64(fileMap['presentation.mp3']);
+      }
+
+      // PDF
+      if (fileMap['livre.pdf']) {
+        bookJson.pdfData = await loadB64(fileMap['livre.pdf']);
+      }
+
+      // Résumé audio
+      if (fileMap['resume.mp3']) {
+        bookJson.resume = bookJson.resume || {};
+        bookJson.resume.audioData = await loadB64(fileMap['resume.mp3']);
+      }
+
+      // Pages
+      for (let i = 0; i < (bookJson.pages || []).length; i++) {
+        const p = bookJson.pages[i];
+        const n = i + 1;
+
+        if (fileMap[`page${n}.jpg`]) {
+          p.imageData = await loadB64(fileMap[`page${n}.jpg`]);
+        }
+
+        if (p.images && p.images.length) {
+          for (let j = 0; j < p.images.length; j++) {
+            const key = `page${n}_slide${j + 1}.jpg`;
+            if (fileMap[key]) {
+              p.images[j].imageData = await loadB64(fileMap[key]);
+            }
+          }
+        }
+
+        if (fileMap[`page${n}.mp3`]) {
+          p.audioData = await loadB64(fileMap[`page${n}.mp3`]);
+        }
+      }
+
+      // Note : les images des exercices (image_click, image_labels) sont
+      // déjà en base64 dans livre.json — rien à charger séparément.
+    }
     // ============ EXERCICES ============
     function renderExercises(exercices) {
       const container = document.getElementById('tab-exercises');
