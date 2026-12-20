@@ -18,3 +18,13 @@
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
+"share_target": {
+  "action": "/share-target.html",
+  "method": "POST",
+  "enctype": "multipart/form-data",
+  "params": {
+    "files": [
+      { "name": "livre", "accept": [".json", ".zip", "application/json", "application/zip"] }
+    ]
+  }
+}
