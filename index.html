@@ -423,7 +423,7 @@
     <div class="tabs">
       <button class="tab-btn active" onclick="switchTab('vocab', event)">📖 المفردات</button>
       <button class="tab-btn" onclick="switchTab('exercises', event)">🎮 التمارين</button>
-      <button class="tab-btn" onclick="switchTab('notes', event)">📌 ملاحظات</button>
+      <button class="tab-btn" onclick="switchTab('notes', event)">📌 أسئلة للتفكير و المناقشة</button>
     </div>
     <div id="tab-vocab" class="tab-content active card"></div>
     <div id="tab-exercises" class="tab-content card"></div>
@@ -1240,7 +1240,7 @@
     // ===== Notes =====
     document.getElementById('tab-notes').innerHTML = page.notes
       ? `<p style="line-height:1.6;">${page.notes}</p>`
-      : '<p style="text-align:center; color:#999;">لا توجد ملاحظات.</p>';
+      : '<p style="text-align:center; color:#999;">لا توجد أسئلة.</p>';
 
     // ===== Audio de page =====
     const hasPageAudio = (page.audioMode === 'mp3' && (page.audioData || page.audioPage));
